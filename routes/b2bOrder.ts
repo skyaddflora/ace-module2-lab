@@ -13,11 +13,73 @@ import { challenges } from '../data/datacache'
 import * as security from '../lib/insecurity'
 import * as utils from '../lib/utils'
 
+function isSafeOrderLinesData (data: string): boolean {
+  const lower = data.toLowerCase()
+
+  // Block backslashes to prevent unicode/hex/octal escapes
+  if (lower.includes('\\')) {
+    return false
+  }
+
+  // Block known sensitive keywords
+  const blockedKeywords = [
+    'constructor',
+    'prototype',
+    '__proto__',
+    'this',
+    'process',
+    'require',
+    'function',
+    'global',
+    'globalthis',
+    'mainmodule',
+    'child_process',
+    'exec',
+    'spawn',
+    'fs',
+    'eval',
+    'vm',
+    'buffer',
+    'object',
+    'reflect',
+    'proxy',
+    'symbol',
+    'arguments',
+    'caller',
+    'callee',
+    'define',
+    'exports',
+    'module',
+    'import',
+    'system',
+    'execsync',
+    'spawnsync'
+  ]
+
+  for (const keyword of blockedKeywords) {
+    if (lower.includes(keyword)) {
+      return false
+    }
+  }
+
+  // Block bracket-based member access and computed property names (e.g., obj[prop], [][prop], { [prop]: val })
+  // This prevents dynamic property resolution/extraction bypasses.
+  const bracketMemberAccessRegex = /[\w)\]}"'`/{.]\s*\[/
+  if (bracketMemberAccessRegex.test(data)) {
+    return false
+  }
+
+  return true
+}
+
 export function b2bOrder () {
   return ({ body }: Request, res: Response, next: NextFunction) => {
     if (utils.isChallengeEnabled(challenges.rceChallenge) || utils.isChallengeEnabled(challenges.rceOccupyChallenge)) {
       const orderLinesData = body.orderLinesData || ''
       try {
+        if (!isSafeOrderLinesData(orderLinesData)) {
+          throw new Error('Blocked security-sensitive keyword or character detected')
+        }
         const sandbox = { safeEval, orderLinesData }
         vm.createContext(sandbox)
         vm.runInContext('safeEval(orderLinesData)', sandbox, { timeout: 2000 })

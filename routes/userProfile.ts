@@ -7,6 +7,8 @@ import { type Request, type Response, type NextFunction } from 'express'
 import { AllHtmlEntities as Entities } from 'html-entities'
 import config from 'config'
 import fs from 'node:fs/promises'
+// @ts-expect-error FIXME due to non-existing type definitions for notevil
+import { eval as safeEval } from 'notevil'
 
 import * as challengeUtils from '../lib/challengeUtils'
 import { themes } from '../views/themes/themes'
@@ -19,6 +21,65 @@ const entities = new Entities()
 
 function favicon () {
   return utils.extractFilename(config.get('application.favicon'))
+}
+
+function isSafeCode (code: string): boolean {
+  const lower = code.toLowerCase()
+
+  // Block backslashes to prevent unicode/hex/octal escapes
+  if (lower.includes('\\\\')) {
+    return false
+  }
+
+  // Block known sensitive keywords/properties
+  const blockedKeywords = [
+    'constructor',
+    'prototype',
+    '__proto__',
+    'this',
+    'process',
+    'require',
+    'function',
+    'global',
+    'globalthis',
+    'mainmodule',
+    'child_process',
+    'exec',
+    'spawn',
+    'fs',
+    'eval',
+    'vm',
+    'buffer',
+    'object',
+    'reflect',
+    'proxy',
+    'symbol',
+    'arguments',
+    'caller',
+    'callee',
+    'define',
+    'exports',
+    'module',
+    'import',
+    'system',
+    'execsync',
+    'spawnsync'
+  ]
+
+  for (const keyword of blockedKeywords) {
+    if (lower.includes(keyword)) {
+      return false
+    }
+  }
+
+  // Block bracket-based member access and computed property names (e.g., obj[prop], [][prop], { [prop]: val })
+  // This prevents dynamic property resolution/extraction bypasses.
+  const bracketMemberAccessRegex = /[\w)\]}"'`/{.]\s*\[/
+  if (bracketMemberAccessRegex.test(code)) {
+    return false
+  }
+
+  return true
 }
 
 export function getUserProfile () {
@@ -58,12 +119,15 @@ export function getUserProfile () {
         if (!code) {
           throw new Error('Username is null')
         }
-        username = eval(code) // eslint-disable-line no-eval
+        if (!isSafeCode(code)) {
+          throw new Error('Blocked security-sensitive keyword or character detected')
+        }
+        username = safeEval(code)
       } catch (err) {
-        username = '\\' + username
+        username = '\\\\' + username
       }
     } else {
-      username = '\\' + username
+      username = '\\\\' + username
     }
 
     const themeKey = config.get<string>('application.theme') as keyof typeof themes
